@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="description" content="Explainable phishing email detection using Logistic Regression and TF-IDF. Transparent ML decisions with feature-level reasoning."/>
+  <title>PhishGuard — Phishing Email Detector</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"/>
+</head>
+<body>
+
+  <div class="bg-orbs" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+  <canvas id="particle-canvas" aria-hidden="true"></canvas>
+
+  <!-- HEADER -->
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="logo">
+        <span class="logo-shield">🛡</span>
+        <span class="logo-text">PhishGuard</span>
+      </div>
+      <div class="header-meta" id="header-meta">
+        <!-- filled by JS from /model-stats -->
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+
+    <!-- HERO -->
+    <section class="hero">
+      <h1 class="hero-title">
+        Is this email<br>
+        <span class="hero-accent">phishing or safe?</span>
+      </h1>
+      <p class="hero-desc">
+        Paste email content below. The model returns a risk score,
+        the top contributing words, and what action to take.
+      </p>
+    </section>
+
+    <!-- ANALYZER -->
+    <div class="analyzer-card">
+
+      <!-- Input -->
+      <div class="input-group">
+        <div class="input-top">
+          <label for="email-input" class="input-label">Email content</label>
+          <div class="input-actions">
+            <span id="char-count" class="char-count">0 chars</span>
+            <button id="clear-btn" class="link-btn">Clear</button>
+          </div>
+        </div>
+        <div class="textarea-shell">
+          <textarea
+            id="email-input"
+            class="email-textarea"
+            rows="9"
+            placeholder="Paste the email text here — subject line, body, any links..."
+            aria-label="Email content"
+          ></textarea>
+          <div class="scan-line-wrap" aria-hidden="true"><div class="scan-line"></div></div>
+        </div>
+      </div>
+
+
+
+      <!-- Submit -->
+      <button id="analyze-btn" class="analyze-btn">
+        <span class="btn-text">Analyze Email</span>
+        <span class="btn-loading" aria-hidden="true">
+          <svg class="spin" viewBox="0 0 50 50"><circle class="spin-path" cx="25" cy="25" r="20" fill="none" stroke-width="5"/></svg>
+          Analyzing...
+        </span>
+      </button>
+
+      <!-- RESULTS -->
+      <div id="results" class="results hidden">
+
+        <!-- ① VERDICT -->
+        <div id="verdict" class="verdict-block">
+          <div class="verdict-icon-wrap">
+            <span id="v-icon" class="v-icon"></span>
+            <div class="v-pulse"></div>
+          </div>
+          <div class="verdict-text">
+            <h2 id="v-label" class="v-label"></h2>
+            <p id="v-confidence" class="v-confidence"></p>
+          </div>
+          <div class="verdict-score-wrap">
+            <div class="gauge-ring-wrap">
+              <svg class="gauge-ring" viewBox="0 0 80 80" aria-hidden="true">
+                <circle class="gauge-bg" cx="40" cy="40" r="32" fill="none" stroke-width="7"/>
+                <circle id="gauge-arc" class="gauge-arc" cx="40" cy="40" r="32" fill="none"
+                        stroke-width="7" stroke-linecap="round"
+                        stroke-dasharray="201" stroke-dashoffset="201"
+                        transform="rotate(-90 40 40)"/>
+              </svg>
+              <div class="gauge-inner">
+                <span id="gauge-pct" class="gauge-pct">0</span>
+                <span class="gauge-unit">%</span>
+              </div>
+            </div>
+            <span class="gauge-label">Risk score</span>
+          </div>
+        </div>
+
+        <!-- Uncertainty warning (near decision boundary) -->
+        <div id="boundary-warn" class="boundary-warn hidden">
+          ⚠ Near decision boundary — prediction has lower confidence. Treat with caution.
+        </div>
+
+        <!-- ② WHY FLAGGED — 3 explicit categories -->
+        <div id="why-flagged-block" class="why-flagged-block hidden">
+          <div class="wf-header">
+            <h3 class="section-title">Why flagged</h3>
+            <span class="wf-count" id="wf-count"></span>
+          </div>
+          <div class="wf-grid">
+
+            <!-- Suspicious URLs -->
+            <div class="wf-card" id="wf-urls">
+              <div class="wf-card-head">
+                <span class="wf-icon">🔗</span>
+                <span class="wf-cat">Suspicious URLs</span>
+                <span class="wf-badge" id="wf-url-badge">0</span>
+              </div>
+              <ul class="wf-items" id="wf-url-list" aria-label="Detected URLs"></ul>
+              <p class="wf-empty hidden" id="wf-url-empty">No URLs detected</p>
+            </div>
+
+            <!-- Urgent words -->
+            <div class="wf-card" id="wf-urgent">
+              <div class="wf-card-head">
+                <span class="wf-icon">⏱</span>
+                <span class="wf-cat">Urgent language</span>
+                <span class="wf-badge" id="wf-urgent-badge">0</span>
+              </div>
+              <div class="wf-tags" id="wf-urgent-tags" aria-label="Urgency words"></div>
+              <p class="wf-empty hidden" id="wf-urgent-empty">No urgency words found</p>
+            </div>
+
+            <!-- Phishing keywords -->
+            <div class="wf-card" id="wf-keywords">
+              <div class="wf-card-head">
+                <span class="wf-icon">🎯</span>
+                <span class="wf-cat">Phishing keywords</span>
+                <span class="wf-badge" id="wf-kw-badge">0</span>
+              </div>
+              <div class="wf-tags" id="wf-kw-tags" aria-label="Phishing keywords"></div>
+              <p class="wf-empty hidden" id="wf-kw-empty">No keywords detected</p>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- ③ WHY (LR weights + top reasons) -->
+        <div class="section-block">
+          <div class="section-head">
+            <h3 class="section-title">Why this decision</h3>
+            <span class="section-badge" id="model-type-badge"></span>
+          </div>
+
+          <!-- Real LR feature weights -->
+          <div id="weight-block" class="weight-block hidden">
+            <p class="weight-intro">
+              Top words that pushed the model toward this prediction
+              (LR coefficient × TF-IDF score):
+            </p>
+            <div id="weight-bars" class="weight-bars" aria-label="Feature weights"></div>
+          </div>
+
+          <!-- Top reasons -->
+          <ul id="reasons-list" class="reasons-list" aria-label="Prediction reasons"></ul>
+        </div>
+
+
+        <!-- ③ ACTION -->
+        <div class="section-block action-block" id="action-block">
+          <h3 class="section-title">What to do</h3>
+          <ul id="actions-list" class="actions-list" aria-label="Recommended actions"></ul>
+        </div>
+
+        <!-- ADVANCED (collapsible) -->
+        <details class="advanced-details">
+          <summary class="advanced-summary">
+            <span>Advanced details</span>
+            <span class="adv-arrow">▾</span>
+          </summary>
+          <div class="advanced-body">
+
+            <!-- Annotated Email -->
+            <div class="adv-section">
+              <h4 class="adv-title">Annotated email</h4>
+              <div class="legend-row">
+                <span class="leg-item"><span class="leg-dot kw-dot"></span>Phishing keyword</span>
+                <span class="leg-item"><span class="leg-dot url-dot"></span>URL</span>
+              </div>
+              <div id="annotated-email" class="annotated-email"></div>
+            </div>
+
+            <!-- Detected signals table -->
+            <div class="adv-section">
+              <h4 class="adv-title">Detected signals</h4>
+              <table class="signals-table" aria-label="Signal details">
+                <tbody id="signals-tbody"></tbody>
+              </table>
+            </div>
+
+          </div>
+        </details>
+
+        <button id="again-btn" class="again-btn">Analyze another email</button>
+
+      </div><!-- /results -->
+    </div><!-- /analyzer-card -->
+
+    <!-- FOOTER INFO -->
+    <footer class="site-footer">
+      <div class="footer-model" id="footer-model">
+        <!-- filled by JS -->
+      </div>
+      <p class="footer-note">
+        For research and educational use only. This tool does not replace professional security review.
+      </p>
+    </footer>
+
+  </main>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
